@@ -1,21 +1,27 @@
+"""Streamlit entrypoint for Veritas AI.
+
+The analysis logic lives in the veritas package; this module owns the
+presentation layer, session state, and dashboard chrome.
+"""
+
 import html
-import io
-import re
-import textwrap
-from urllib.parse import urlparse
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
-import torch
-from transformers import DistilBertForSequenceClassification, DistilBertTokenizer
 
-try:
-    import requests  # type: ignore
-except Exception:  # pragma: no cover
-    requests = None
-
+from veritas import articles, batch, charts, reporting, xai
+from veritas.inference import (
+    analyze_sentiment,
+    assess_source_credibility,
+    build_reason_signals,
+    compute_trust_score,
+    confidence_level_label,
+    get_confidence_note,
+    get_risk_profile,
+    run_inference,
+)
+from veritas.xai import compute_xai_insights
 
 st.set_page_config(
     page_title="Veritas AI | Fake News Intelligence",
@@ -23,7 +29,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
 
 PERFORMANCE_METRICS = {
     "Accuracy": "99.97%",
@@ -56,111 +61,6 @@ EXAMPLE_INPUTS = {
     ),
 }
 
-SUSPICIOUS_TERMS = {
-    "shocking",
-    "breaking",
-    "miracle",
-    "secret",
-    "leaked",
-    "exclusive",
-    "guaranteed",
-    "instant",
-    "cure",
-    "unbelievable",
-    "viral",
-    "urgent",
-    "scandal",
-    "hoax",
-    "conspiracy",
-    "exposed",
-    "banned",
-    "anonymous",
-    "sensational",
-    "clickbait",
-    "alarming",
-}
-
-SOURCE_CREDIBILITY = {
-    "reuters": (95, "Very High", "Reuters is widely regarded as a high-reliability wire service with strong editorial standards."),
-    "associated press": (94, "Very High", "The Associated Press (AP) is known for rigorous reporting standards and broad newsroom review."),
-    "ap": (94, "Very High", "The Associated Press (AP) is known for rigorous reporting standards and broad newsroom review."),
-    "bbc": (92, "High", "BBC is generally considered a high-credibility outlet with established editorial governance."),
-    "the guardian": (86, "High", "The Guardian is a major outlet with editorial oversight, though coverage may vary by topic."),
-    "nytimes": (88, "High", "The New York Times typically has strong editorial processes and corrections policies."),
-    "new york times": (88, "High", "The New York Times typically has strong editorial processes and corrections policies."),
-    "cnn": (84, "High", "CNN is a major outlet; credibility can vary by segment, but it generally follows newsroom standards."),
-    "al jazeera": (82, "Medium", "Al Jazeera is a large network; credibility can vary by region and topic."),
-    "blog": (58, "Low", "Unverified blogs can vary significantly in quality. Cross-check claims with reputable sources."),
-    "facebook": (52, "Low", "Social posts may be unverified. Validate with trusted outlets and original sources."),
-    "twitter": (52, "Low", "Social posts may be unverified. Validate with trusted outlets and original sources."),
-    "x": (52, "Low", "Social posts may be unverified. Validate with trusted outlets and original sources."),
-}
-
-SENTIMENT_POSITIVE = {
-    "growth",
-    "strong",
-    "improve",
-    "improved",
-    "success",
-    "successful",
-    "positive",
-    "benefit",
-    "benefits",
-    "stable",
-    "stability",
-    "record",
-    "wins",
-    "win",
-    "gain",
-    "gains",
-    "increase",
-    "increased",
-    "innovation",
-    "secure",
-    "secured",
-    "safe",
-    "efficient",
-    "leading",
-}
-
-SENTIMENT_NEGATIVE = {
-    "crisis",
-    "fraud",
-    "scam",
-    "fake",
-    "hoax",
-    "collapse",
-    "panic",
-    "fear",
-    "risk",
-    "threat",
-    "threats",
-    "warning",
-    "lawsuit",
-    "illegal",
-    "ban",
-    "banned",
-    "decline",
-    "declined",
-    "loss",
-    "losses",
-    "negative",
-    "attack",
-    "attacks",
-}
-
-
-@st.cache_resource
-def load_model():
-    tokenizer = DistilBertTokenizer.from_pretrained("saved_model")
-    model = DistilBertForSequenceClassification.from_pretrained("saved_model")
-    model.eval()
-    return tokenizer, model
-
-
-tokenizer, model = load_model()
-
-
 if "news_input" not in st.session_state:
     st.session_state.news_input = ""
 
@@ -168,700 +68,22 @@ if "source_name" not in st.session_state:
     st.session_state.source_name = ""
 
 if "prediction_history" not in st.session_state:
-    # Stores recent predictions for the current session only (Streamlit session state).
     st.session_state.prediction_history = []
 
 if "theme_mode" not in st.session_state:
     st.session_state.theme_mode = "Dark"
 
 
-def run_inference(text: str) -> dict:
-    inputs = tokenizer(
-        text,
-        return_tensors="pt",
-        truncation=True,
-        padding=True,
-        max_length=64,
-    )
-
-    with torch.no_grad():
-        outputs = model(**inputs)
-
-    logits = outputs.logits[0]
-    probabilities = torch.softmax(logits, dim=0)
-    prediction = torch.argmax(probabilities).item()
-
-    fake_probability = float(probabilities[0].item() * 100)
-    real_probability = float(probabilities[1].item() * 100)
-    confidence = max(fake_probability, real_probability)
-
-    return {
-        "prediction": prediction,
-        "label": "Real News" if prediction == 1 else "Fake News",
-        "confidence": confidence,
-        "real_probability": real_probability,
-        "fake_probability": fake_probability,
-        "probability_margin": abs(real_probability - fake_probability),
-    }
-
-
 def append_prediction_history(result: dict) -> None:
     st.session_state.prediction_history.append(
         {
-            "Timestamp (UTC)": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+            "Timestamp (UTC)": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             "Prediction": result["label"],
             "Confidence (%)": round(float(result["confidence"]), 2),
-            "Sentiment": st.session_state.get("latest_sentiment", {}).get("label", "—"),
+            "Sentiment": st.session_state.get("latest_sentiment", {}).get("label", "n/a"),
         }
     )
-    # Keep only the most recent 20 entries for a clean recruiter-friendly table.
     st.session_state.prediction_history = st.session_state.prediction_history[-20:]
-
-def analyze_sentiment(text: str) -> dict:
-    tokens = [t.strip(".,!?;:()[]{}\"'").lower() for t in text.split()]
-    tokens = [t for t in tokens if t]
-
-    pos = sum(1 for t in tokens if t in SENTIMENT_POSITIVE)
-    neg = sum(1 for t in tokens if t in SENTIMENT_NEGATIVE)
-    total = pos + neg
-
-    if total == 0:
-        return {
-            "label": "Neutral",
-            "confidence": 55.0,
-            "summary": "The text does not contain strong positive/negative lexical signals; sentiment is likely neutral.",
-        }
-
-    score = (pos - neg) / total
-    confidence = min(95.0, 55.0 + abs(score) * 40.0 + (min(total, 10) * 2.0))
-
-    if score >= 0.25:
-        label = "Positive"
-        summary = "Overall tone contains more positive cues than negative cues."
-    elif score <= -0.25:
-        label = "Negative"
-        summary = "Overall tone contains more negative cues than positive cues."
-    else:
-        label = "Neutral"
-        summary = "Tone is mixed with no dominant positive/negative direction."
-
-    return {"label": label, "confidence": round(confidence, 2), "summary": summary}
-
-
-def assess_source_credibility(source_name: str) -> dict:
-    cleaned = (source_name or "").strip().lower()
-    if not cleaned:
-        return {
-            "score": None,
-            "tier": "Not provided",
-            "explanation": "Optional: enter a publisher or source name to estimate credibility context.",
-        }
-
-    for key, (score, tier, explanation) in SOURCE_CREDIBILITY.items():
-        if cleaned == key or key in cleaned:
-            return {"score": score, "tier": tier, "explanation": explanation}
-
-    # Fallback heuristic for unknown sources.
-    if "blog" in cleaned or "forum" in cleaned:
-        return {
-            "score": 58,
-            "tier": "Low",
-            "explanation": "Independent blogs/forums may have limited editorial oversight. Verify claims using primary sources.",
-        }
-
-    return {
-        "score": 72,
-        "tier": "Medium",
-        "explanation": "Source is not in the preset list. Treat as medium credibility and validate with multiple trusted outlets.",
-    }
-
-
-def get_risk_profile(prediction: int, fake_probability: float) -> tuple[str, str]:
-    if prediction == 0 and fake_probability >= 85:
-        return "High Risk", "Substantial misinformation risk detected."
-    if prediction == 0 and fake_probability >= 65:
-        return "Elevated Risk", "Signals indicate notable credibility concerns."
-    if prediction == 1 and fake_probability <= 25:
-        return "Low Risk", "The content appears structurally consistent with credible reporting."
-    return "Moderate Risk", "The prediction is meaningful, but the content still warrants source verification."
-
-
-def get_confidence_note(confidence: float) -> str:
-    if confidence >= 90:
-        return "High model certainty based on strongly separated class probabilities."
-    if confidence >= 75:
-        return "Solid confidence with a clear decision boundary between classes."
-    return "Moderate confidence; external fact-checking is recommended for final validation."
-
-
-def build_probability_chart(real_probability: float, fake_probability: float):
-    fig = go.Figure(
-        data=[
-            go.Pie(
-                labels=["Real", "Fake"],
-                values=[real_probability, fake_probability],
-                hole=0.72,
-                sort=False,
-                marker={
-                    "colors": ["#4f8cff", "#f97316"],
-                    "line": {"color": "rgba(15, 23, 42, 0.95)", "width": 2},
-                },
-                textinfo="label+percent",
-                textfont={"color": "#e5eefb", "size": 14},
-                hovertemplate="%{label}: %{value:.2f}%<extra></extra>",
-            )
-        ]
-    )
-    fig.update_layout(
-        margin=dict(t=10, b=10, l=10, r=10),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        showlegend=False,
-        font=dict(color="#e5eefb", family="Inter, sans-serif"),
-    )
-    return fig
-
-
-def compute_trust_score(result: dict) -> float:
-    """
-    Trust Score (0-100):
-    - If prediction = REAL: Trust Score = Real Probability
-    - If prediction = FAKE: Trust Score = 100 - Fake Probability
-    """
-    if result.get("prediction") == 1:
-        return float(result.get("real_probability", 0.0))
-    return float(100.0 - result.get("fake_probability", 0.0))
-
-
-def confidence_level_label(confidence: float) -> str:
-    if confidence >= 90:
-        return "High"
-    if confidence >= 75:
-        return "Medium"
-    return "Moderate"
-
-
-def build_trust_score_gauge(trust_score: float, theme_mode: str):
-    bar_color = "#4f8cff" if theme_mode == "Dark" else "#2563eb"
-    text_color = "#e5eefb" if theme_mode == "Dark" else "#0f172a"
-
-    fig = go.Figure(
-        go.Indicator(
-            mode="gauge+number",
-            value=float(trust_score),
-            number={"suffix": "%", "font": {"size": 38, "color": text_color}},
-            title={"text": "Trust Score", "font": {"size": 16, "color": text_color}},
-            gauge={
-                "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "rgba(148,163,184,0.35)"},
-                "bar": {"color": bar_color, "thickness": 0.28},
-                "bgcolor": "rgba(0,0,0,0)",
-                "borderwidth": 0,
-                "steps": [
-                    {"range": [0, 40], "color": "rgba(239, 68, 68, 0.25)"},
-                    {"range": [40, 70], "color": "rgba(249, 115, 22, 0.25)"},
-                    {"range": [70, 100], "color": "rgba(34, 197, 94, 0.20)"},
-                ],
-                "threshold": {"line": {"color": "rgba(148,163,184,0.55)", "width": 2}, "value": float(trust_score)},
-            },
-        )
-    )
-    fig.update_layout(
-        height=280,
-        margin=dict(t=30, b=10, l=10, r=10),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color=text_color, family="Inter, sans-serif"),
-        transition={"duration": 450},
-    )
-    return fig
-
-
-def extract_article(url: str) -> dict:
-    """
-    Extract article metadata + text using newspaper3k (preferred) or a lightweight fallback.
-    Returns:
-      { ok: bool, title, authors, publish_date, text, error }
-    """
-    url = (url or "").strip()
-    if not url:
-        return {"ok": False, "error": "Please enter a valid URL."}
-
-    # Preferred: newspaper3k
-    try:
-        from newspaper import Article  # type: ignore
-
-        article = Article(url)
-        article.download()
-        article.parse()
-        return {
-            "ok": True,
-            "title": getattr(article, "title", "") or "",
-            "authors": getattr(article, "authors", []) or [],
-            "publish_date": getattr(article, "publish_date", None),
-            "text": getattr(article, "text", "") or "",
-        }
-    except Exception:
-        pass
-
-    # Fallback: requests + simple paragraph extraction
-    if requests is None:
-        return {
-            "ok": False,
-            "error": "URL extraction requires 'newspaper3k' (recommended) or 'requests'. Please install newspaper3k.",
-        }
-
-    try:
-        resp = requests.get(url, timeout=12, headers={"User-Agent": "Mozilla/5.0"})
-        resp.raise_for_status()
-        html_text = resp.text
-        # Very lightweight text extraction: grab paragraph content.
-        paragraphs = re.findall(r"<p[^>]*>(.*?)</p>", html_text, flags=re.IGNORECASE | re.DOTALL)
-        cleaned = []
-        for p in paragraphs:
-            p = re.sub(r"<[^>]+>", " ", p)
-            p = html.unescape(p)
-            p = re.sub(r"\s+", " ", p).strip()
-            if len(p) >= 40:
-                cleaned.append(p)
-        text = "\n\n".join(cleaned).strip()
-        if not text:
-            return {
-                "ok": False,
-                "error": "Unable to extract article content from this URL. Try installing newspaper3k or paste the article text directly.",
-            }
-        return {
-            "ok": True,
-            "title": "",
-            "authors": [],
-            "publish_date": None,
-            "text": text,
-        }
-    except Exception as exc:
-        return {"ok": False, "error": f"Article extraction failed: {exc}"}
-
-
-def guess_source_from_url(url: str) -> str:
-    try:
-        domain = urlparse(url).netloc.lower().replace("www.", "")
-    except Exception:
-        return ""
-    if "bbc." in domain:
-        return "BBC"
-    if "reuters." in domain:
-        return "Reuters"
-    if "cnn." in domain:
-        return "CNN"
-    if "theguardian." in domain or "guardian." in domain:
-        return "The Guardian"
-    if "nytimes." in domain:
-        return "New York Times"
-    return domain.split(".")[0].title() if domain else ""
-
-
-def detect_text_columns(df: pd.DataFrame) -> list[str]:
-    object_cols = [c for c in df.columns if df[c].dtype == "object"]
-    if not object_cols:
-        return []
-
-    scored = []
-    for c in object_cols:
-        series = df[c].dropna().astype(str)
-        if series.empty:
-            continue
-        avg_len = float(series.str.len().mean())
-        scored.append((c, avg_len))
-
-    scored.sort(key=lambda x: x[1], reverse=True)
-    return [c for c, _ in scored]
-
-
-def run_batch_analysis(df: pd.DataFrame, text_col: str) -> tuple[pd.DataFrame, dict]:
-    rows = []
-    total = int(len(df))
-    for idx, raw_text in enumerate(df[text_col].fillna("").astype(str).tolist()):
-        text = raw_text.strip()
-        if not text:
-            rows.append(
-                {
-                    "Prediction": "—",
-                    "Confidence Score": 0.0,
-                    "Real Probability": 0.0,
-                    "Fake Probability": 0.0,
-                    "Sentiment": "—",
-                    "Risk Level": "—",
-                }
-            )
-            continue
-
-        result = run_inference(text)
-        sentiment = analyze_sentiment(text)
-        risk_level, _ = get_risk_profile(result["prediction"], result["fake_probability"])
-
-        rows.append(
-            {
-                "Prediction": result["label"],
-                "Confidence Score": round(float(result["confidence"]), 2),
-                "Real Probability": round(float(result["real_probability"]), 2),
-                "Fake Probability": round(float(result["fake_probability"]), 2),
-                "Sentiment": sentiment["label"],
-                "Risk Level": risk_level,
-            }
-        )
-
-    out = df.copy()
-    for key in rows[0].keys() if rows else []:
-        out[key] = [r[key] for r in rows]
-
-    summary = {
-        "total": total,
-        "real_count": int((out["Prediction"] == "Real News").sum()) if "Prediction" in out else 0,
-        "fake_count": int((out["Prediction"] == "Fake News").sum()) if "Prediction" in out else 0,
-        "avg_confidence": float(out["Confidence Score"].mean()) if "Confidence Score" in out and total else 0.0,
-    }
-    return out, summary
-
-def build_reason_signals(text: str, result: dict) -> list[str]:
-    cleaned_words = [word.strip(".,!?;:()[]{}\"'").lower() for word in text.split()]
-    word_count = len([word for word in cleaned_words if word])
-    detected_terms = sorted({word for word in cleaned_words if word in SUSPICIOUS_TERMS})
-
-    uppercase_ratio = (
-        sum(1 for char in text if char.isupper()) / max(sum(1 for char in text if char.isalpha()), 1)
-    )
-    punctuation_intensity = text.count("!") + text.count("?")
-
-    reasons = [
-        f"The model assigned {result['confidence']:.2f}% confidence with a {result['probability_margin']:.2f} point margin between the two classes.",
-        (
-            f"The submitted text contains {word_count} words, which provides a "
-            f"{'substantial' if word_count >= 35 else 'limited'} context window for classification."
-        ),
-    ]
-
-    if detected_terms:
-        reasons.append(
-            "Detected attention-oriented language cues: "
-            + ", ".join(detected_terms[:5])
-            + ". These cues often correlate with lower content credibility."
-        )
-    elif uppercase_ratio > 0.18 or punctuation_intensity >= 3:
-        reasons.append(
-            "Stylistic emphasis (capitalization and punctuation intensity) is elevated, which can influence perceived credibility."
-        )
-    else:
-        reasons.append(
-            "The language structure appears relatively neutral, so the prediction is driven more by semantic context than sensational phrasing."
-        )
-
-    reasons.append(
-        "This explainability panel is advisory only; the final classification is derived directly from DistilBERT logits without post-processing manipulation."
-    )
-    return reasons
-
-
-def aggregate_word_importance(input_ids: torch.Tensor, saliency_scores: torch.Tensor) -> list[dict]:
-    tokens = tokenizer.convert_ids_to_tokens(input_ids.tolist())
-    merged_words = []
-    current_word = ""
-    current_scores = []
-
-    for token, score in zip(tokens, saliency_scores.tolist()):
-        if token in tokenizer.all_special_tokens:
-            continue
-
-        clean_token = token.replace("▁", "").replace("Ġ", "")
-        if token.startswith("##"):
-            current_word += clean_token.replace("##", "")
-            current_scores.append(float(score))
-            continue
-
-        if current_word:
-            normalized = re.sub(r"[^A-Za-z0-9'-]", "", current_word).strip("-'")
-            if normalized:
-                merged_words.append((normalized, max(current_scores)))
-
-        current_word = clean_token.replace("##", "")
-        current_scores = [float(score)]
-
-    if current_word:
-        normalized = re.sub(r"[^A-Za-z0-9'-]", "", current_word).strip("-'")
-        if normalized:
-            merged_words.append((normalized, max(current_scores)))
-
-    deduplicated = {}
-    for word, score in merged_words:
-        lower_word = word.lower()
-        if len(lower_word) <= 2:
-            continue
-        deduplicated[lower_word] = max(deduplicated.get(lower_word, 0.0), score)
-
-    if not deduplicated:
-        return []
-
-    max_score = max(deduplicated.values()) or 1.0
-    ranked_words = sorted(deduplicated.items(), key=lambda item: item[1], reverse=True)[:8]
-
-    return [
-        {"word": word, "score": round((score / max_score) * 100, 2)}
-        for word, score in ranked_words
-    ]
-
-
-def compute_xai_insights(text: str, result: dict) -> dict:
-    inputs = tokenizer(
-        text,
-        return_tensors="pt",
-        truncation=True,
-        padding=True,
-        max_length=64,
-    )
-
-    model.zero_grad(set_to_none=True)
-    input_ids = inputs["input_ids"]
-    attention_mask = inputs["attention_mask"]
-
-    embeddings = model.distilbert.embeddings(input_ids)
-    embeddings = embeddings.detach().requires_grad_(True)
-    embeddings.retain_grad()
-
-    outputs = model(inputs_embeds=embeddings, attention_mask=attention_mask)
-    predicted_class = int(torch.argmax(outputs.logits, dim=1).item())
-    target_logit = outputs.logits[0, predicted_class]
-    target_logit.backward()
-
-    token_scores = embeddings.grad.norm(dim=2).squeeze(0).detach().cpu()
-    influential_words = aggregate_word_importance(input_ids.squeeze(0).detach().cpu(), token_scores)
-
-    suspicious_words = sorted(
-        {
-            item["word"]
-            for item in influential_words
-            if item["word"].lower() in SUSPICIOUS_TERMS
-        }
-    )
-
-    if not suspicious_words:
-        suspicious_words = sorted(
-            {
-                word.strip(".,!?;:()[]{}\"'").lower()
-                for word in text.split()
-                if word.strip(".,!?;:()[]{}\"'").lower() in SUSPICIOUS_TERMS
-            }
-        )[:8]
-
-    return {
-        "influential_words": influential_words,
-        "suspicious_words": suspicious_words,
-        "explanation": build_prediction_explanation(result, influential_words, suspicious_words),
-        "highlighted_text": build_highlighted_text(text, influential_words, suspicious_words),
-    }
-
-
-def build_prediction_explanation(
-    result: dict, influential_words: list[dict], suspicious_words: list[str]
-) -> dict:
-    top_terms = [item["word"] for item in influential_words[:5]]
-    influential_text = ", ".join(top_terms) if top_terms else "contextual language patterns"
-
-    if result["prediction"] == 0:
-        title = "Why the model predicted Fake News"
-        details = (
-            f"The fake-news class received the stronger probability signal "
-            f"({result['fake_probability']:.2f}% vs {result['real_probability']:.2f}%). "
-            f"The most influential terms included {influential_text}."
-        )
-        if suspicious_words:
-            details += (
-                " The text also contains suspicious lexical cues such as "
-                + ", ".join(suspicious_words[:5])
-                + ", which reinforce misinformation-style patterns."
-            )
-        else:
-            details += " The strongest evidence came from semantic context rather than explicit suspicious keywords."
-    else:
-        title = "Why the model predicted Real News"
-        details = (
-            f"The real-news class received the stronger probability signal "
-            f"({result['real_probability']:.2f}% vs {result['fake_probability']:.2f}%). "
-            f"The most influential terms included {influential_text}, suggesting a more structured reporting pattern."
-        )
-        if suspicious_words:
-            details += (
-                " A few attention-oriented terms were detected, but they were not strong enough to overturn the dominant real-news signal."
-            )
-        else:
-            details += " The text does not rely heavily on suspicious trigger words among the highest-impact terms."
-
-    return {"title": title, "details": details}
-
-
-def build_highlighted_text(
-    original_text: str, influential_words: list[dict], suspicious_words: list[str]
-) -> str:
-    influential_set = {item["word"].lower() for item in influential_words[:8]}
-    suspicious_set = {word.lower() for word in suspicious_words}
-
-    parts = re.findall(r"\s+|[A-Za-z0-9'-]+|[^\w\s]", original_text)
-    highlighted = []
-
-    for part in parts:
-        if part.isspace():
-            highlighted.append(part.replace("\n", "<br>"))
-            continue
-
-        normalized = re.sub(r"[^A-Za-z0-9'-]", "", part).lower()
-        safe_part = html.escape(part)
-
-        if normalized and normalized in suspicious_set:
-            highlighted.append(f"<span class='highlight-token suspicious-token'>{safe_part}</span>")
-        elif normalized and normalized in influential_set:
-            highlighted.append(f"<span class='highlight-token influence-token'>{safe_part}</span>")
-        else:
-            highlighted.append(safe_part)
-
-    return "".join(highlighted)
-
-
-def build_influential_word_chips(words: list[dict]) -> str:
-    if not words:
-        return "<span class='chip-muted'>No high-impact tokens were available for display.</span>"
-
-    chips = []
-    for item in words:
-        chips.append(
-            f"<span class='word-chip'>{html.escape(item['word'])}<span class='chip-score'>{item['score']:.0f}%</span></span>"
-        )
-    return "".join(chips)
-
-
-def build_suspicious_word_chips(words: list[str]) -> str:
-    if not words:
-        return "<span class='chip-muted'>No suspicious keywords were detected in the submitted text.</span>"
-
-    chips = []
-    for word in words:
-        chips.append(f"<span class='word-chip suspicious-chip'>{html.escape(word)}</span>")
-    return "".join(chips)
-
-
-def escape_pdf_text(value: str) -> str:
-    safe_value = value.encode("latin-1", "replace").decode("latin-1")
-    return safe_value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
-def build_simple_pdf(lines: list[str]) -> bytes:
-    page_height = 792
-    start_x = 50
-    start_y = 750
-    line_gap = 16
-
-    content_ops = ["BT", "/F1 11 Tf", f"{start_x} {start_y} Td"]
-    first_line = True
-
-    for raw_line in lines:
-        if not raw_line:
-            raw_line = " "
-        for wrapped in textwrap.wrap(raw_line, width=92) or [" "]:
-            safe_line = escape_pdf_text(wrapped)
-            if first_line:
-                content_ops.append(f"({safe_line}) Tj")
-                first_line = False
-            else:
-                content_ops.append(f"0 -{line_gap} Td")
-                content_ops.append(f"({safe_line}) Tj")
-
-            current_line_index = len([op for op in content_ops if op.endswith("Tj")])
-            current_y = start_y - ((current_line_index - 1) * line_gap)
-            if current_y <= 60:
-                break
-
-        current_line_index = len([op for op in content_ops if op.endswith("Tj")])
-        current_y = start_y - ((current_line_index - 1) * line_gap)
-        if current_y <= 60:
-            break
-
-    content_ops.append("ET")
-    content_stream = "\n".join(content_ops).encode("latin-1", "replace")
-
-    objects = []
-    objects.append(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj")
-    objects.append(b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj")
-    objects.append(
-        f"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 {page_height}] "
-        f"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj".encode("latin-1")
-    )
-    objects.append(
-        f"4 0 obj << /Length {len(content_stream)} >> stream\n".encode("latin-1")
-        + content_stream
-        + b"\nendstream endobj"
-    )
-    objects.append(b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj")
-
-    pdf = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for obj in objects:
-        offsets.append(len(pdf))
-        pdf.extend(obj)
-        pdf.extend(b"\n")
-
-    xref_start = len(pdf)
-    pdf.extend(f"xref\n0 {len(objects) + 1}\n".encode("latin-1"))
-    pdf.extend(b"0000000000 65535 f \n")
-    for offset in offsets[1:]:
-        pdf.extend(f"{offset:010d} 00000 n \n".encode("latin-1"))
-    pdf.extend(
-        (
-            f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\n"
-            f"startxref\n{xref_start}\n%%EOF"
-        ).encode("latin-1")
-    )
-    return bytes(pdf)
-
-
-def generate_report_bytes(
-    source_text: str,
-    result: dict,
-    explainability: list[str],
-    xai_data: dict,
-) -> bytes:
-    risk_label, risk_note = get_risk_profile(result["prediction"], result["fake_probability"])
-    timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-    influential_summary = ", ".join(item["word"] for item in xai_data.get("influential_words", [])[:6])
-    suspicious_summary = ", ".join(xai_data.get("suspicious_words", [])[:6]) or "None detected"
-
-    report_lines = [
-        "Fake News Detection Analysis Report",
-        f"Generated: {timestamp}",
-        "",
-        "Prediction Summary",
-        f"Classification: {result['label']}",
-        f"Confidence Score: {result['confidence']:.2f}%",
-        f"Real Probability: {result['real_probability']:.2f}%",
-        f"Fake Probability: {result['fake_probability']:.2f}%",
-        f"Risk Indicator: {risk_label}",
-        f"Risk Note: {risk_note}",
-        "",
-        "Input Text Preview",
-        source_text,
-        "",
-        "Explainability Notes",
-    ]
-    report_lines.extend(f"- {item}" for item in explainability)
-    report_lines.extend(
-        [
-            "",
-            "Explainable AI Summary",
-            f"- Explanation Card: {xai_data.get('explanation', {}).get('details', '')}",
-            f"- Most Influential Words: {influential_summary or 'Not available'}",
-            f"- Suspicious Words: {suspicious_summary}",
-            "",
-            "Model Information",
-            "- Backbone: DistilBERT",
-            "- Framework: PyTorch + Hugging Face Transformers",
-            "- Inference Path: Tokenizer -> DistilBERT -> Classification Layer -> Prediction",
-        ]
-    )
-    return build_simple_pdf(report_lines)
 
 
 st.markdown(
@@ -923,7 +145,6 @@ st.markdown(
         transition: all 0.2s ease;
     }
 
-    /* Premium primary action button (Analyze Content) */
     .stButton > button[kind="primary"] {
         background: linear-gradient(90deg, #2563eb, #4f46e5, #7c3aed) !important;
         color: #ffffff !important;
@@ -1383,7 +604,6 @@ with st.sidebar:
     st.markdown("---")
     st.caption("Designed for portfolio presentation, recruiter review, and AI product showcase.")
 
-
 st.markdown(
     """
     <div class="hero-shell">
@@ -1396,7 +616,6 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-
 
 st.markdown(
     """
@@ -1430,7 +649,6 @@ for column, (label, value) in zip(metric_columns, PERFORMANCE_METRICS.items()):
             """,
             unsafe_allow_html=True,
         )
-
 
 st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
 
@@ -1509,7 +727,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-
 st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
 
 workspace_left, workspace_right = st.columns([1.65, 1], gap="large")
@@ -1530,7 +747,7 @@ with workspace_left:
     example_columns = st.columns(3)
     for column, (title, sample_text) in zip(example_columns, EXAMPLE_INPUTS.items()):
         with column:
-            if st.button(title, use_container_width=True):
+            if st.button(title, width="stretch"):
                 st.session_state.news_input = sample_text
 
     st.session_state.source_name = st.text_input(
@@ -1547,9 +764,9 @@ with workspace_left:
 
     button_columns = st.columns([1.2, 1, 1.2])
     with button_columns[0]:
-        analyze_clicked = st.button("Analyze Content", type="primary", use_container_width=True)
+        analyze_clicked = st.button("Analyze Content", type="primary", width="stretch")
     with button_columns[1]:
-        clear_clicked = st.button("Clear", use_container_width=True)
+        clear_clicked = st.button("Clear", width="stretch")
     with button_columns[2]:
         st.markdown(
             "<div class='subtle-note' style='padding-top: 9px;'>Example inputs help demonstrate the dashboard during portfolio reviews.</div>",
@@ -1605,7 +822,6 @@ with workspace_right:
         unsafe_allow_html=True,
     )
 
-
 analysis_result = None
 explainability_items = []
 xai_data = {}
@@ -1633,14 +849,14 @@ with url_cols[0]:
         label_visibility="collapsed",
     )
 with url_cols[1]:
-    url_analyze_clicked = st.button("Extract & Analyze", use_container_width=True)
+    url_analyze_clicked = st.button("Extract & Analyze", width="stretch")
 
 if url_analyze_clicked:
     if not (news_url or "").strip():
         st.warning("Please paste a valid news URL.")
     else:
         with st.spinner("Extracting article content..."):
-            extracted = extract_article(news_url)
+            extracted = articles.extract_article(news_url)
 
         if not extracted.get("ok"):
             st.warning(extracted.get("error", "Unable to extract article content from this URL."))
@@ -1649,17 +865,16 @@ if url_analyze_clicked:
             if not extracted_text:
                 st.warning("Article text was empty after extraction. Try another URL or paste the text manually.")
             else:
-                # Pre-fill source name from the domain to keep the credibility system consistent.
-                guessed_source = guess_source_from_url(news_url)
+                guessed_source = articles.guess_source_from_url(news_url)
                 if guessed_source:
                     st.session_state.source_name = guessed_source
 
                 with st.expander("Extracted Article Preview", expanded=False):
-                    st.markdown(f"**Title:** {extracted.get('title') or '—'}")
+                    st.markdown(f"**Title:** {extracted.get('title') or 'n/a'}")
                     authors = extracted.get("authors") or []
-                    st.markdown(f"**Author:** {', '.join(authors) if authors else '—'}")
+                    st.markdown(f"**Author:** {', '.join(authors) if authors else 'n/a'}")
                     pub = extracted.get("publish_date")
-                    pub_value = pub.strftime("%Y-%m-%d") if hasattr(pub, "strftime") else "—"
+                    pub_value = pub.strftime("%Y-%m-%d") if hasattr(pub, "strftime") else "n/a"
                     st.markdown(f"**Publish Date:** {pub_value}")
                     st.text_area(
                         "Extracted text (preview)",
@@ -1667,7 +882,6 @@ if url_analyze_clicked:
                         height=220,
                     )
 
-                # Optionally copy extracted text into the main workspace for transparency.
                 st.session_state.news_input = extracted_text
 
                 with st.spinner("Running DistilBERT inference..."):
@@ -1677,7 +891,6 @@ if url_analyze_clicked:
                     explainability_items = build_reason_signals(extracted_text, analysis_result)
                     xai_data = compute_xai_insights(extracted_text, analysis_result)
 
-                    # Keep history intact but ensure this run has sentiment/source available in state.
                     st.session_state["latest_sentiment"] = sentiment_result
                     st.session_state["latest_source"] = source_result
                     append_prediction_history(analysis_result)
@@ -1704,7 +917,6 @@ if analyze_clicked:
         st.session_state["latest_xai"] = xai_data
         st.session_state["latest_sentiment"] = sentiment_result
         st.session_state["latest_source"] = source_result
-
 
 if "latest_result" in st.session_state:
     analysis_result = st.session_state["latest_result"]
@@ -1778,8 +990,8 @@ if "latest_result" in st.session_state:
             unsafe_allow_html=True,
         )
         st.plotly_chart(
-            build_trust_score_gauge(trust_score, st.session_state.theme_mode),
-            use_container_width=True,
+            charts.build_trust_score_gauge(trust_score, st.session_state.theme_mode),
+            width="stretch",
             config={"displayModeBar": False},
         )
         st.markdown(
@@ -1852,11 +1064,11 @@ if "latest_result" in st.session_state:
             unsafe_allow_html=True,
         )
         st.plotly_chart(
-            build_probability_chart(
+            charts.build_probability_chart(
                 analysis_result["real_probability"],
                 analysis_result["fake_probability"],
             ),
-            use_container_width=True,
+            width="stretch",
             config={"displayModeBar": False},
         )
 
@@ -1871,7 +1083,7 @@ if "latest_result" in st.session_state:
             """,
             unsafe_allow_html=True,
         )
-        st.markdown(build_influential_word_chips(xai_data.get("influential_words", [])), unsafe_allow_html=True)
+        st.markdown(xai.build_influential_word_chips(xai_data.get("influential_words", [])), unsafe_allow_html=True)
         st.markdown("</div>", unsafe_allow_html=True)
 
         st.markdown(
@@ -1885,12 +1097,12 @@ if "latest_result" in st.session_state:
             """,
             unsafe_allow_html=True,
         )
-        st.markdown(build_suspicious_word_chips(xai_data.get("suspicious_words", [])), unsafe_allow_html=True)
+        st.markdown(xai.build_suspicious_word_chips(xai_data.get("suspicious_words", [])), unsafe_allow_html=True)
         st.markdown("</div>", unsafe_allow_html=True)
 
         source_score = source_result.get("score")
         if source_score is None:
-            score_display = "—"
+            score_display = "n/a"
         else:
             score_display = f"{int(source_score)}/100"
         st.markdown(
@@ -1908,13 +1120,13 @@ if "latest_result" in st.session_state:
             unsafe_allow_html=True,
         )
 
-        pdf_bytes = generate_report_bytes(latest_text, analysis_result, explainability_items, xai_data)
+        pdf_bytes = reporting.generate_report_bytes(latest_text, analysis_result, explainability_items, xai_data)
         st.download_button(
             label="Download Analysis Report (PDF)",
             data=pdf_bytes,
             file_name="fake_news_analysis_report.pdf",
             mime="application/pdf",
-            use_container_width=True,
+            width="stretch",
         )
 
         st.markdown(
@@ -1959,7 +1171,6 @@ if "latest_result" in st.session_state:
         unsafe_allow_html=True,
     )
 
-
 st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
 
 st.markdown(
@@ -1997,7 +1208,7 @@ batch_text_cols = []
 if batch_file is not None:
     try:
         batch_df = pd.read_csv(batch_file)
-        batch_text_cols = detect_text_columns(batch_df)
+        batch_text_cols = batch.detect_text_columns(batch_df)
         if not batch_text_cols:
             st.warning("No text columns detected in the uploaded CSV. Please include a column with article text.")
     except Exception as exc:
@@ -2012,11 +1223,11 @@ if batch_df is not None and batch_text_cols:
         help="We auto-detected text-like columns. Select the column that contains the news articles.",
     )
 
-    run_batch_clicked = st.button("Run Batch Analysis", use_container_width=True)
+    run_batch_clicked = st.button("Run Batch Analysis", width="stretch")
 
     if run_batch_clicked:
         with st.spinner("Analyzing batch rows with DistilBERT..."):
-            results_df, batch_summary = run_batch_analysis(batch_df, chosen_col)
+            results_df, batch_summary = batch.run_batch_analysis(batch_df, chosen_col)
         st.session_state["batch_results_df"] = results_df
         st.session_state["batch_summary"] = batch_summary
 
@@ -2047,17 +1258,16 @@ if "batch_results_df" in st.session_state:
     with kpi_cols[3]:
         st.metric("Average Confidence", f"{float(batch_summary.get('avg_confidence', 0.0)):.2f}%")
 
-    st.dataframe(results_df, use_container_width=True, hide_index=True)
+    st.dataframe(results_df, width="stretch", hide_index=True)
 
     csv_bytes = results_df.to_csv(index=False).encode("utf-8")
     st.download_button(
         "Download Results CSV",
         data=csv_bytes,
-        file_name=f"veritas_ai_batch_results_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.csv",
+        file_name=f"veritas_ai_batch_results_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv",
         mime="text/csv",
-        use_container_width=True,
+        width="stretch",
     )
-
 
 st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
 
@@ -2075,6 +1285,6 @@ st.markdown(
 
 history_rows = list(reversed(st.session_state.prediction_history))
 if history_rows:
-    st.dataframe(history_rows, use_container_width=True, hide_index=True)
+    st.dataframe(history_rows, width="stretch", hide_index=True)
 else:
     st.caption("No analyses recorded yet. Run an analysis to populate the history table.")
