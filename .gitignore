@@ -1,6 +1,21 @@
-venv/
+# Python
 __pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+
+# Training artifacts
 results/
 logs/
 saved_model/
-*.pycgit branch -M main
+runs/
+
+# OS junk
+Thumbs.db
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
