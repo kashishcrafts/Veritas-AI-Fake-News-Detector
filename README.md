@@ -1,5 +1,7 @@
 # Veritas AI
 
+Live demo (Streamlit Community Cloud): `https://<your-app>.streamlit.app` — replace with the deployed URL.
+
 Veritas AI classifies a news article as real or fake, with a confidence score,
 an explanation of which words drove the decision, a rough sentiment and source
 credibility estimate, batch CSV analysis, and a one-page PDF report. The core
