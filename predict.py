@@ -1,41 +1,19 @@
-"""CLI prediction with the saved model.
+"""Score one article from the command line: python predict.py "text", or pipe a file in."""
 
-Run from the project root:
+import sys
 
-    python predict.py
-
-This is a minimal interactive wrapper around the same classifier the
-Streamlit app uses.
-"""
-
-import torch
-
-from veritas.classifier import model, tokenizer
+from veritas.model import load
 
 
 def main():
-    text = input("Enter news text: ")
-    inputs = tokenizer(
-        text,
-        return_tensors="pt",
-        truncation=True,
-        padding=True,
-        max_length=128,
-    )
-
-    with torch.no_grad():
-        outputs = model(**inputs)
-
-    print("Raw logits:", outputs.logits)
-    probs = torch.softmax(outputs.logits, dim=1)
-    print("Probabilities:", probs)
-
-    prediction = torch.argmax(outputs.logits, dim=1).item()
-    print("Prediction class:", prediction)
-    if prediction == 1:
-        print("REAL NEWS")
-    else:
-        print("FAKE NEWS")
+    text = " ".join(sys.argv[1:]) or sys.stdin.read()
+    if len(text.split()) < 20:
+        sys.exit("Give at least 20 words of article text.")
+    score = float(load().probability_real([text])[0])
+    sure = max(score, 1 - score)
+    amount = "over 99%" if sure > 0.99 else f"{sure:.0%}"
+    print(f"Reads more like the {'real' if score >= 0.5 else 'fake'} articles it was trained on ({amount} sure).")
+    print("This is about writing style. It does not check whether anything is true.")
 
 
 if __name__ == "__main__":
