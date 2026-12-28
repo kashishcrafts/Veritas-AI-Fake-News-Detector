@@ -69,7 +69,8 @@ This dataset has quirks that matter.
 ## Approach
 
 - Transformer: DistilBERT fine-tuned for two epochs by train.py, saved to
-  saved_model/. The committed weights are what app.py loads.
+  saved_model/. The weights are not in this repo because of their size. app.py loads
+  that folder, or the Hugging Face model named in the VERITAS_MODEL variable.
 - Baseline: TF-IDF (word and character n-grams) plus logistic regression,
   trained by scripts/evaluate.py. It is a cheap reference point for how easy
   this corpus is to separate with simple features.
@@ -87,7 +88,7 @@ rows were copies of training rows, so the number is likely inflated. It is not
 fresh evidence.
 
 The remaining rows are produced by scripts/evaluate.py on this checkout with a
-fixed seed, so anyone can rerun them. The transformer rows use the committed
+fixed seed, so anyone can rerun them. The transformer rows use the
 saved model scored on a stratified sample of 2,000 test rows (CPU, fast). The
 non-leaked rows are the honest generalization estimate.
 

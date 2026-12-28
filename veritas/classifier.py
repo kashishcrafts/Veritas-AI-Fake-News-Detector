@@ -6,9 +6,13 @@ once per process, which matters because Streamlit reruns do not re-execute
 module imports.
 """
 
+import os
+
 from transformers import DistilBertForSequenceClassification, DistilBertTokenizer
 
-MODEL_DIR = "saved_model"
+# The weights are too large for the repo. A hosted copy sets VERITAS_MODEL to a
+# Hugging Face model id; a local checkout uses the folder train.py writes.
+MODEL_DIR = os.getenv("VERITAS_MODEL", "saved_model")
 
 
 def load_model():
