@@ -160,7 +160,7 @@ def main() -> None:
          "generalization. Treat reported accuracy as an upper bound on in-corpus "
          "performance, not a statement about unseen news.")
     emit("- A fairer evaluation would drop test rows whose content already appears in "
-         "training before scoring. See scripts/evaluate.py.")
+         "training before scoring. See scripts/evaluate_original.py.")
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -49,4 +49,4 @@ Real: 21417 rows collapse to 21171 unique normalized articles (246 redundant row
 - There is almost no cross-label duplication: distinct texts are almost never labeled both fake and real in this corpus.
 - Within the fake class, nearly half the rows are repeated bodies with different titles. Within the real class, repeats are rare.
 - Because train.py splits rows without deduplication, roughly one in five test rows is a copy of a training row. Any metric computed on that split overstates generalization. Treat reported accuracy as an upper bound on in-corpus performance, not a statement about unseen news.
-- A fairer evaluation would drop test rows whose content already appears in training before scoring. See scripts/evaluate.py.
+- A fairer evaluation would drop test rows whose content already appears in training before scoring. See scripts/evaluate_original.py.

@@ -1,0 +1,8 @@
+-r requirements.txt
+torch
+transformers
+onnx
+scikit-learn
+matplotlib
+tqdm
+pytest

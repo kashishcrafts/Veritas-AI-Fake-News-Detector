@@ -1,0 +1,256 @@
+{
+ "share_with_reuters_line": {
+  "real": 0.9915916627190905,
+  "fake": 0.00013928546556166865
+ },
+ "available": {
+  "held-out": 6765,
+  "other sources": 5984
+ },
+ "models": {
+  "original": {
+   "held-out": {
+    "accuracy": {
+     "hits": 2000,
+     "total": 2000,
+     "rate": 1.0,
+     "low": 0.9980828823994873,
+     "high": 1
+    },
+    "real_recognized": {
+     "hits": 1000,
+     "total": 1000,
+     "rate": 1.0,
+     "low": 0.9961731014136095,
+     "high": 1
+    },
+    "fake_recognized": {
+     "hits": 1000,
+     "total": 1000,
+     "rate": 1.0,
+     "low": 0.9961731014136095,
+     "high": 1
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 2000,
+     "total": 2000,
+     "rate": 1.0,
+     "low": 0.9980828823994873,
+     "high": 1
+    }
+   },
+   "reuters removed": {
+    "accuracy": {
+     "hits": 1001,
+     "total": 2000,
+     "rate": 0.5005,
+     "low": 0.47860660160988655,
+     "high": 0.5223914812725129
+    },
+    "real_recognized": {
+     "hits": 1,
+     "total": 1000,
+     "rate": 0.001,
+     "low": 0.0001765418290572713,
+     "high": 0.0056427029601604705
+    },
+    "fake_recognized": {
+     "hits": 1000,
+     "total": 1000,
+     "rate": 1.0,
+     "low": 0.9961731014136095,
+     "high": 1
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 1000,
+     "total": 1997,
+     "rate": 0.5007511266900351,
+     "low": 0.4788408521660636,
+     "high": 0.5226585168994335
+    }
+   },
+   "reuters added": {
+    "accuracy": {
+     "hits": 1000,
+     "total": 2000,
+     "rate": 0.5,
+     "low": 0.4781075492434439,
+     "high": 0.5218924507565561
+    },
+    "real_recognized": {
+     "hits": 1000,
+     "total": 1000,
+     "rate": 1.0,
+     "low": 0.9961731014136095,
+     "high": 1
+    },
+    "fake_recognized": {
+     "hits": 0,
+     "total": 1000,
+     "rate": 0.0,
+     "low": 0,
+     "high": 0.003826898586390522
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 1000,
+     "total": 2000,
+     "rate": 0.5,
+     "low": 0.4781075492434439,
+     "high": 0.5218924507565561
+    }
+   },
+   "other sources": {
+    "accuracy": {
+     "hits": 1035,
+     "total": 2000,
+     "rate": 0.5175,
+     "low": 0.4955873871979689,
+     "high": 0.5393455136860131
+    },
+    "real_recognized": {
+     "hits": 36,
+     "total": 1000,
+     "rate": 0.036,
+     "low": 0.026115418024352906,
+     "high": 0.0494359438638175
+    },
+    "fake_recognized": {
+     "hits": 999,
+     "total": 1000,
+     "rate": 0.999,
+     "low": 0.9943572970398398,
+     "high": 0.9998234581709429
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 1020,
+     "total": 1975,
+     "rate": 0.5164556962025316,
+     "low": 0.49440535382834444,
+     "high": 0.5384421464465637
+    }
+   }
+  },
+  "robust": {
+   "held-out": {
+    "accuracy": {
+     "hits": 1982,
+     "total": 2000,
+     "rate": 0.991,
+     "low": 0.9858178431626362,
+     "high": 0.9942995473536601
+    },
+    "real_recognized": {
+     "hits": 994,
+     "total": 1000,
+     "rate": 0.994,
+     "low": 0.9869716557675544,
+     "high": 0.9972473684290918
+    },
+    "fake_recognized": {
+     "hits": 988,
+     "total": 1000,
+     "rate": 0.988,
+     "low": 0.9791425260718425,
+     "high": 0.9931224209078404
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 1971,
+     "total": 1983,
+     "rate": 0.9939485627836612,
+     "low": 0.9894520462037174,
+     "high": 0.9965349595042364
+    }
+   },
+   "reuters removed": {
+    "accuracy": {
+     "hits": 1982,
+     "total": 2000,
+     "rate": 0.991,
+     "low": 0.9858178431626362,
+     "high": 0.9942995473536601
+    },
+    "real_recognized": {
+     "hits": 994,
+     "total": 1000,
+     "rate": 0.994,
+     "low": 0.9869716557675544,
+     "high": 0.9972473684290918
+    },
+    "fake_recognized": {
+     "hits": 988,
+     "total": 1000,
+     "rate": 0.988,
+     "low": 0.9791425260718425,
+     "high": 0.9931224209078404
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 1971,
+     "total": 1983,
+     "rate": 0.9939485627836612,
+     "low": 0.9894520462037174,
+     "high": 0.9965349595042364
+    }
+   },
+   "reuters added": {
+    "accuracy": {
+     "hits": 1982,
+     "total": 2000,
+     "rate": 0.991,
+     "low": 0.9858178431626362,
+     "high": 0.9942995473536601
+    },
+    "real_recognized": {
+     "hits": 994,
+     "total": 1000,
+     "rate": 0.994,
+     "low": 0.9869716557675544,
+     "high": 0.9972473684290918
+    },
+    "fake_recognized": {
+     "hits": 988,
+     "total": 1000,
+     "rate": 0.988,
+     "low": 0.9791425260718425,
+     "high": 0.9931224209078404
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 1971,
+     "total": 1983,
+     "rate": 0.9939485627836612,
+     "low": 0.9894520462037174,
+     "high": 0.9965349595042364
+    }
+   },
+   "other sources": {
+    "accuracy": {
+     "hits": 1026,
+     "total": 2000,
+     "rate": 0.513,
+     "low": 0.49109001342316755,
+     "high": 0.534860141519219
+    },
+    "real_recognized": {
+     "hits": 600,
+     "total": 1000,
+     "rate": 0.6,
+     "low": 0.5693088606220993,
+     "high": 0.6299257596606225
+    },
+    "fake_recognized": {
+     "hits": 426,
+     "total": 1000,
+     "rate": 0.426,
+     "low": 0.39569154544653623,
+     "high": 0.4568748355442496
+    },
+    "right_when_over_90_percent_sure": {
+     "hits": 873,
+     "total": 1721,
+     "rate": 0.5072632190586868,
+     "low": 0.48365281589671427,
+     "high": 0.530841268661543
+    }
+   }
+  }
+ }
+}
