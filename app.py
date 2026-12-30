@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from glass_theme import AMBER, COOL, EMBER, apply_theme, style_chart
+from theme import INK, PAPER, REAL, apply_theme, style_chart
 from veritas import articles, batch, explain, model
 
 st.set_page_config(page_title="Veritas, a fake-news classifier under audit", layout="wide")
@@ -63,9 +63,9 @@ def show_words(words):
     parts = []
     for word, value in words:
         strength = abs(value) / top
-        color = "143, 176, 255" if value > 0 else "255, 106, 43"
-        style = f"background: rgba({color}, {strength * 0.75:.2f})" if strength > 0.12 else ""
-        parts.append(f'<span style="{style}; border-radius: 4px; padding: .1em .2em" title="{value:+.3f}">{html.escape(word)}</span>')
+        color = "10, 75, 181" if value > 0 else "176, 18, 18"
+        style = f"background: rgba({color}, {strength * 0.4:.2f})" if strength > 0.12 else ""
+        parts.append(f'<span style="{style}; padding: .1em .2em" title="{value:+.3f}">{html.escape(word)}</span>')
     st.markdown(f'<div class="card" style="line-height: 1.9">{" ".join(parts)}</div>', unsafe_allow_html=True)
 
 
@@ -115,7 +115,7 @@ with check:
                 )
     if len(text.split()) >= 20 and score is not None:
         st.subheader("Which words mattered")
-        st.caption("Each word was left out once and the text scored again. Blue pushed towards real, orange towards fake. Hover for the size of the change.")
+        st.caption("Each word was left out once and the text scored again. Blue pushed towards real, red towards fake. Hover for the size of the change.")
         show_words(words)
 
 with trick:
@@ -136,15 +136,15 @@ with trick:
 with audit:
     st.subheader("Share of articles classified correctly")
     figure = go.Figure()
-    for name, title, color in (("original", "Original", EMBER), ("robust", "Retrained", COOL)):
+    for name, title, color in (("original", "Original", INK), ("robust", "Retrained", REAL)):
         results = [AUDIT["models"][name][test]["accuracy"] for test in TESTS]
         figure.add_bar(
             name=title, x=list(TESTS.values()), y=[r["rate"] for r in results], marker_color=color,
-            text=[f"{r['rate']:.0%}" for r in results], textposition="inside", insidetextanchor="start", textfont={"size": 16, "color": "#060a1f"},
+            text=[f"{r['rate']:.0%}" for r in results], textposition="inside", insidetextanchor="start", textfont={"size": 16, "color": PAPER},
             error_y={"type": "data", "symmetric": False, "array": [r["high"] - r["rate"] for r in results],
-                     "arrayminus": [r["rate"] - r["low"] for r in results], "color": "#f5f7ff", "thickness": 1.5},
+                     "arrayminus": [r["rate"] - r["low"] for r in results], "color": INK, "thickness": 1.5},
         )
-    figure.add_hline(y=0.5, line_dash="dot", line_color=AMBER, annotation_text="Guessing", annotation_position="top left", annotation_font_color="#f5f7ff")
+    figure.add_hline(y=0.5, line_dash="dot", line_color=INK, annotation_text="Guessing", annotation_position="top left", annotation_font_color=INK)
     figure.update_layout(barmode="group", height=430, yaxis={"tickformat": ".0%", "range": [0, 1.05]}, margin={"l": 50, "r": 20, "t": 30, "b": 60},
                          legend={"orientation": "h", "y": 1.12})
     st.plotly_chart(style_chart(figure), width="stretch")
